@@ -1,0 +1,142 @@
+﻿import unreal
+
+# 以后只修改这里
+TARGET_FOLDER = "assistant_light"
+
+
+def 安全设置组件属性(light_component, property_name, value, missing_properties):
+    """先确认属性存在，再写入；不存在或写入失败时只记录日志。"""
+    try:
+        light_component.get_editor_property(property_name)
+    except Exception:
+        missing_properties.add(property_name)
+        unreal.log_warning(
+            f"[LightBatch] 属性不存在，跳过："
+            f"{light_component.get_name()}.{property_name}"
+        )
+        return False
+
+    try:
+        light_component.set_editor_property(property_name, value)
+        return True
+    except Exception as error:
+        unreal.log_warning(
+            f"[LightBatch] 属性写入失败，跳过："
+            f"{light_component.get_name()}.{property_name} | {error}"
+        )
+        return False
+
+
+def 获取灯光组件(actor):
+    """仅获取 SpotLightComponent 或 RectLightComponent。"""
+    try:
+        if actor.is_a(unreal.SpotLight):
+            return actor.get_component_by_class(unreal.SpotLightComponent)
+
+        if actor.is_a(unreal.RectLight):
+            return actor.get_component_by_class(unreal.RectLightComponent)
+    except Exception as error:
+        unreal.log_warning(
+            f"[LightBatch] 获取灯光组件失败：{actor.get_name()} | {error}"
+        )
+
+    return None
+
+
+def 是否目标文件夹(actor):
+    """仅处理完全位于 TARGET_FOLDER 的 Actor。"""
+    try:
+        return str(actor.get_folder_path()) == TARGET_FOLDER
+    except Exception:
+        return False
+
+
+def 配置灯光组件(light_component, missing_properties):
+    """所有参数只写入 LightComponent，绝不写入 Actor。"""
+    modified_count = 0
+
+    settings = [
+        ("mobility", unreal.ComponentMobility.STATIC),
+        ("cast_shadows", False),
+        ("indirect_lighting_intensity", 0.0),
+        ("source_radius", 0.0),
+        ("soft_source_radius", 0.0),
+        ("source_length", 0.0),
+        ("use_temperature", False),
+    ]
+
+    for property_name, value in settings:
+        if 安全设置组件属性(
+            light_component,
+            property_name,
+            value,
+            missing_properties
+        ):
+            modified_count += 1
+
+    return modified_count
+
+
+def main():
+    """主入口：遍历当前 Editor World 的指定 Folder 灯光。"""
+    actor_subsystem = unreal.get_editor_subsystem(
+        unreal.EditorActorSubsystem
+    )
+
+    total_light_count = 0
+    modified_spotlight_count = 0
+    modified_rectlight_count = 0
+    missing_properties = set()
+
+    with unreal.ScopedEditorTransaction(
+        "Batch Configure RectLight And SpotLight"
+    ):
+        for actor in actor_subsystem.get_all_level_actors():
+            if not actor.is_a(unreal.SpotLight) and not actor.is_a(unreal.RectLight):
+                continue
+
+            if not 是否目标文件夹(actor):
+                continue
+
+            total_light_count += 1
+
+            light_component = 获取灯光组件(actor)
+
+            if not light_component:
+                unreal.log_warning(
+                    f"[LightBatch] 未找到灯光组件，跳过：{actor.get_name()}"
+                )
+                continue
+
+            # 只标记组件可修改，不对 Actor 写入任何参数。
+            light_component.modify()
+
+            modified_property_count = 配置灯光组件(
+                light_component,
+                missing_properties
+            )
+
+            if modified_property_count <= 0:
+                continue
+
+            if actor.is_a(unreal.SpotLight):
+                modified_spotlight_count += 1
+            elif actor.is_a(unreal.RectLight):
+                modified_rectlight_count += 1
+
+    unreal.log("========================")
+    unreal.log(f"共找到灯光：{total_light_count}")
+    unreal.log(f"修改 SpotLight：{modified_spotlight_count}")
+    unreal.log(f"修改 RectLight：{modified_rectlight_count}")
+
+    if missing_properties:
+        unreal.log(
+            "不存在的属性：" + "、".join(sorted(missing_properties))
+        )
+    else:
+        unreal.log("不存在的属性：无")
+
+    unreal.log("========================")
+
+
+main()
